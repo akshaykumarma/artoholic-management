@@ -211,7 +211,8 @@ describe('add items to a live event (006 US8)', () => {
     const d = await stepId(sm.as, ev.id, 'warehouse_dispatch');
     const st = await load(sm.as, ev.id, d);
     await send(sm.as, ev.id, d, { version: st.version, entries: [{ entryId: st.rows[0]!.entryId, dispatched: '30' }] });
-    expect((await addRound(makeReq('POST', '/x', { ...admin.as, body: { lines: [{ itemId: chair.id, plannedQty: '20', warehouseId: wh.id }] } }), { params: { id: ev.id } })).status).toBe(201);
+    expect((await addRound(makeReq('POST', '/x', { ...admin.as, body: { lines: [{ itemId: chair.id, plannedQty: '20', warehouseId: wh.id }] } }), { params: { id: ev.id } })).status).toBe(403);
+    expect((await addRound(makeReq('POST', '/x', { ...em.as, body: { lines: [{ itemId: chair.id, plannedQty: '20', warehouseId: wh.id }] } }), { params: { id: ev.id } })).status).toBe(201);
     expect(await balanceOf(chair.id, wh.defaultLocationId, 'reserved')).toBe('20.000');
     const r = await roundsOf(sm.as, ev.id);
     expect(r.rounds).toHaveLength(2);

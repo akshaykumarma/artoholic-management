@@ -17,6 +17,7 @@ export const GET = api(async (_req, ctx, params) => {
 
 export const PATCH = api(async (req, ctx, params) => {
   const auth = await requireSession(ctx);
-  requirePermission(auth, 'events.manage');
+  // Details need events.manage; items need an assigned Event/Store Manager — checked in updateEvent.
+  requirePermission(auth, 'events.view');
   return Response.json(await updateEvent(auth, id.parse(params.id), req.headers.get('if-match'), await parseBody(req, eventInputSchema), ctx));
 });

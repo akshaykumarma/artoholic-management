@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import Decimal from 'decimal.js';
-import { istDate, normalisePhone, type EventDetail, type EventInput, type EventLineInput } from '@artoholic/shared';
+import { hasPermission, istDate, normalisePhone, type EventDetail, type EventInput, type EventLineInput } from '@artoholic/shared';
 import { getPool, withTransaction } from '../../db/client';
 import { ApiError } from '../http/errors';
 import { writeAudit } from '../audit/write';
@@ -18,7 +18,8 @@ async function followUp(tx: Tx, eventId: string, itemIds: string[], actorUserId:
   for (const other of related) if (other !== eventId) await syncReservations(tx, other, actorUserId, ctx);
   await evaluateWarnings(tx, related, actorUserId);
 }
-import { assigneeIds } from './recipients';
+import { assigneeIds, everyoneInvolved } from './recipients';
+import { ensureSteps } from '../checklists/steps';
 
 type Tx = Pick<PoolClient, 'query'>;
 const q3 = (v: string) => new Decimal(v).toFixed(3);
@@ -62,8 +63,8 @@ export async function eventDetail(db: Tx, id: string): Promise<EventDetail> {
       WHERE el.event_id = $1 ORDER BY el.position, el.id`,
     [id]
   );
-  const sources = await db.query<{ event_line_id: string; source_type: 'warehouse' | 'event'; warehouse_id: string | null; wcode: string | null; source_event_id: string | null; enumber: string | null; planned_qty: string; reserved_qty: string }>(
-    `SELECT s.event_line_id, s.source_type, s.warehouse_id, w.code AS wcode, s.source_event_id, x.number AS enumber, s.planned_qty::text, s.reserved_qty::text
+  const sources = await db.query<{ event_line_id: string; source_type: 'warehouse' | 'event'; warehouse_id: string | null; wcode: string | null; source_event_id: string | null; enumber: string | null; ename: string | null; eend: Date | null; evenue: string | null; planned_qty: string; reserved_qty: string }>(
+    `SELECT s.event_line_id, s.source_type, s.warehouse_id, w.code AS wcode, s.source_event_id, x.number AS enumber, x.name AS ename, x.ends_at AS eend, x.venue_name AS evenue, s.planned_qty::text, s.reserved_qty::text
        FROM event_line_sources s JOIN event_lines el ON el.id = s.event_line_id
        LEFT JOIN warehouses w ON w.id = s.warehouse_id LEFT JOIN events x ON x.id = s.source_event_id
       WHERE el.event_id = $1 ORDER BY s.id`,
@@ -111,7 +112,7 @@ export async function eventDetail(db: Tx, id: string): Promise<EventDetail> {
     lines: lines.rows.map((l) => ({
       id: l.id, itemId: l.item_id, itemCode: l.code, itemName: l.name, unitCode: l.unit_code, plannedQty: q3(l.planned_qty), notes: l.notes,
       sources: sources.rows.filter((s) => s.event_line_id === l.id).map((s) => ({
-        type: s.source_type, warehouseId: s.warehouse_id, warehouseCode: s.wcode, eventId: s.source_event_id, eventNumber: s.enumber,
+        type: s.source_type, warehouseId: s.warehouse_id, warehouseCode: s.wcode, eventId: s.source_event_id, eventNumber: s.enumber, eventName: s.ename, eventEndsAt: s.eend ? new Date(s.eend).toISOString() : null, eventVenue: s.evenue,
         qty: q3(s.planned_qty), reservedQty: q3(s.reserved_qty)
       }))
     })),
@@ -181,16 +182,54 @@ async function setLines(tx: Tx, eventId: string, lines: EventLineInput[], previo
     const sum = l.sources.reduce((s, x) => s.plus(x.qty), new Decimal(0));
     if (!sum.eq(l.plannedQty)) throw new ApiError('VALIDATION_FAILED', { fields: { lines: 'Each line’s sources must add up to its quantity' } });
   }
-  await tx.query('DELETE FROM event_lines WHERE event_id = $1', [eventId]);
+  // Update lines in place rather than delete-and-insert (owner, 2026-12-08): a scheduled event may already have
+  // checklist entries pointing at its line sources, and their saved progress should survive an edit.
+  const { rows: existing } = await tx.query<{ id: string; item_id: string }>('SELECT id, item_id FROM event_lines WHERE event_id = $1 ORDER BY round, position', [eventId]);
+  const unused = [...existing];
+  const dropSources = async (sourceIds: string[]) => {
+    if (!sourceIds.length) return;
+    await tx.query('DELETE FROM checklist_entries WHERE event_line_source_id = ANY($1::uuid[])', [sourceIds]);
+    await tx.query('DELETE FROM event_line_sources WHERE id = ANY($1::uuid[])', [sourceIds]);
+  };
   for (const [i, l] of lines.entries()) {
-    const { rows } = await tx.query<{ id: string }>('INSERT INTO event_lines (event_id, item_id, planned_qty, position, notes) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-      [eventId, l.itemId, l.plannedQty, i, l.notes ?? '']);
-    for (const s of l.sources) {
-      await tx.query(
-        'INSERT INTO event_line_sources (event_line_id, source_type, warehouse_id, source_event_id, planned_qty) VALUES ($1, $2, $3, $4, $5)',
-        [rows[0]!.id, s.type, s.type === 'warehouse' ? s.warehouseId : null, s.type === 'event' ? s.eventId : null, s.qty]
-      );
+    const k = unused.findIndex((e) => e.item_id === l.itemId);
+    let lineId: string;
+    if (k >= 0) {
+      lineId = unused.splice(k, 1)[0]!.id;
+      await tx.query('UPDATE event_lines SET planned_qty = $2, position = $3, notes = $4 WHERE id = $1', [lineId, l.plannedQty, i, l.notes ?? '']);
+    } else {
+      const { rows } = await tx.query<{ id: string }>('INSERT INTO event_lines (event_id, item_id, planned_qty, position, notes) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+        [eventId, l.itemId, l.plannedQty, i, l.notes ?? '']);
+      lineId = rows[0]!.id;
     }
+    const { rows: srcs } = await tx.query<{ id: string; source_type: string; warehouse_id: string | null; source_event_id: string | null }>(
+      'SELECT id, source_type, warehouse_id, source_event_id FROM event_line_sources WHERE event_line_id = $1', [lineId]);
+    const left = [...srcs];
+    for (const sIn of l.sources) {
+      const j = left.findIndex((x) => x.source_type === sIn.type && (sIn.type === 'warehouse' ? x.warehouse_id === sIn.warehouseId : x.source_event_id === sIn.eventId));
+      if (j >= 0) {
+        await tx.query('UPDATE event_line_sources SET planned_qty = $2 WHERE id = $1', [left.splice(j, 1)[0]!.id, sIn.qty]);
+      } else {
+        await tx.query(
+          'INSERT INTO event_line_sources (event_line_id, source_type, warehouse_id, source_event_id, planned_qty) VALUES ($1, $2, $3, $4, $5)',
+          [lineId, sIn.type, sIn.type === 'warehouse' ? sIn.warehouseId : null, sIn.type === 'event' ? sIn.eventId : null, sIn.qty]
+        );
+      }
+    }
+    await dropSources(left.map((x) => x.id));
+  }
+  for (const gone of unused) {
+    const { rows } = await tx.query<{ id: string }>('SELECT id FROM event_line_sources WHERE event_line_id = $1', [gone.id]);
+    await dropSources(rows.map((r) => r.id));
+    await tx.query('DELETE FROM event_lines WHERE id = $1', [gone.id]);
+  }
+  // Checklists already opened: add entries for new sources and drop steps nothing uses any more.
+  const { rowCount } = await tx.query('SELECT 1 FROM dispatch_rounds WHERE event_id = $1', [eventId]);
+  if (rowCount) {
+    await ensureSteps(tx, eventId);
+    await tx.query(
+      `DELETE FROM checklist_steps st USING dispatch_rounds r WHERE st.round_id = r.id AND r.event_id = $1 AND st.status <> 'submitted'
+         AND NOT EXISTS (SELECT 1 FROM checklist_entries ce WHERE ce.step_id = st.id)`, [eventId]);
   }
 }
 
@@ -297,18 +336,66 @@ function diff(a: EventDetail, b: EventDetail): string[] {
   return out;
 }
 
-/** Edits before dispatch; reservations and warnings follow; assignees hear what changed (US3-2, US4-1). */
+/** Assigned Event or Store Manager of this event (owner, 2026-12-08: they alone change its items). */
+export async function isEventManagerOf(tx: Tx, auth: Authenticated, eventId: string): Promise<boolean> {
+  const { rowCount } = await tx.query(
+    `SELECT 1 FROM event_assignments WHERE event_id = $1 AND user_id = $2 AND removed_at IS NULL AND role_on_event IN ('event_manager', 'store_manager')`,
+    [eventId, auth.user.id]
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** Where details and items may be edited (owner, 2026-12-08). */
+export const DETAILS_EDITABLE = ['draft', 'scheduled', 'dispatching', 'in_transit', 'at_site', 'returning', 'reconciling'] as const;
+export const ITEMS_EDITABLE = ['draft', 'scheduled'] as const;
+
+/** Items that are new to the event, or whose planned quantity went up (owner, 2026-12-08: everyone involved hears). */
+export function addedItems(before: EventDetail, after: EventDetail): Array<{ itemId: string; name: string; qty: string }> {
+  const total = (d: EventDetail) => {
+    const m = new Map<string, { name: string; qty: Decimal }>();
+    for (const l of d.lines) {
+      const cur = m.get(l.itemId);
+      m.set(l.itemId, { name: l.itemName, qty: (cur?.qty ?? new Decimal(0)).plus(l.plannedQty) });
+    }
+    return m;
+  };
+  const a = total(before);
+  const out: Array<{ itemId: string; name: string; qty: string }> = [];
+  for (const [itemId, v] of total(after)) {
+    const was = a.get(itemId)?.qty ?? new Decimal(0);
+    if (v.qty.gt(was)) out.push({ itemId, name: v.name, qty: v.qty.minus(was).toFixed(3) });
+  }
+  return out;
+}
+
+/**
+ * Edit an event (owner, 2026-12-08): Admins change the details (name, type, dates, venue, managers, notes) at any
+ * stage until it is closed; only the event's assigned Event and Store Managers change its items, and only before
+ * dispatch. Reservations and warnings follow; assignees hear what changed; added items notify everyone involved.
+ */
 export async function updateEvent(auth: Authenticated, id: string, ifMatch: string | null, input: EventInput, ctx: RequestContext): Promise<EventDetail> {
   return withTransaction(async (tx) => {
     const locked = await lockEvent(tx, id);
     if (!ifMatch || Number(ifMatch) !== locked.version) throw new ApiError('EVENT_CHANGED', { version: locked.version });
-    if (locked.status !== 'draft' && locked.status !== 'scheduled') throw new ApiError('EVENT_STATE', { status: locked.status });
+    const { lines: lineInput, ...details } = input;
+    const touchesDetails = Object.values(details).some((v) => v !== undefined);
+    if (touchesDetails) {
+      if (!hasPermission(auth.user.roles, 'events.manage')) throw new ApiError('FORBIDDEN', undefined, 'Only Admins can change the event details.');
+      if (!(DETAILS_EDITABLE as readonly string[]).includes(locked.status)) throw new ApiError('EVENT_STATE', { status: locked.status });
+    }
+    if (lineInput) {
+      if (!(await isEventManagerOf(tx, auth, id))) throw new ApiError('FORBIDDEN', undefined, 'Only the event’s Event Managers and Store Managers can change its items.');
+      if (!(ITEMS_EDITABLE as readonly string[]).includes(locked.status)) {
+        throw new ApiError('EVENT_STATE', { status: locked.status }, 'Items can be changed until the event is dispatched; after that, add a round.');
+      }
+    }
     const before = await eventDetail(tx, id);
     const beforeAssignees = await assigneeIds(tx, id);
-    await writeFields(tx, id, input, auth);
-    if (input.eventManagerIds) await setPeople(tx, id, 'event_manager', input.eventManagerIds);
-    if (input.storeManagerIds) await setPeople(tx, id, 'store_manager', input.storeManagerIds);
-    if (input.lines) await setLines(tx, id, input.lines, new Set(before.lines.map((l) => l.itemId)));
+    if (touchesDetails) await writeFields(tx, id, details, auth);
+    else await tx.query('UPDATE events SET updated_by = $2, updated_at = $3 WHERE id = $1', [id, auth.user.id, now()]);
+    if (details.eventManagerIds) await setPeople(tx, id, 'event_manager', details.eventManagerIds);
+    if (details.storeManagerIds) await setPeople(tx, id, 'store_manager', details.storeManagerIds);
+    if (lineInput) await setLines(tx, id, lineInput, new Set(before.lines.map((l) => l.itemId)));
     await tx.query('UPDATE events SET version = version + 1 WHERE id = $1', [id]);
     const mid = await eventDetail(tx, id);
     checkDates(mid);
@@ -319,17 +406,27 @@ export async function updateEvent(auth: Authenticated, id: string, ifMatch: stri
       await syncReservations(tx, id, auth.user.id, ctx);
       const items = [...new Set([...before.lines, ...mid.lines].map((l) => l.itemId))];
       await followUp(tx, id, items, auth.user.id, ctx);
-      const changes = diff(before, mid);
+    }
+    const base = { eventId: id, number: mid.number, name: mid.name, link: `/events/${id}` };
+    if (locked.status !== 'draft') {
+      const changes = diff(before, mid).filter((c) => c !== 'lines');
       const nowAssignees = await assigneeIds(tx, id);
       const removed = beforeAssignees.filter((u) => !nowAssignees.includes(u));
-      const base = { eventId: id, number: mid.number, name: mid.name, link: `/events/${id}` };
       if (changes.length && nowAssignees.length) {
         await emit(tx, 'event.changed', { recordType: 'event', recordId: id, actorUserId: auth.user.id, payload: { ...base, changes, recipientIds: nowAssignees } });
       }
       if (removed.length) await emit(tx, 'event.unassigned', { recordType: 'event', recordId: id, actorUserId: auth.user.id, payload: { ...base, recipientIds: removed } });
     }
+    const added = addedItems(before, mid);
+    if (added.length) {
+      await emit(tx, 'event.items_added', { recordType: 'event', recordId: id, actorUserId: auth.user.id, payload: {
+        ...base, actor: auth.user.fullName, count: added.length,
+        items: added.map((a) => `${a.name} × ${new Decimal(a.qty).toString()}`).join(', '),
+        recipientIds: (await everyoneInvolved(tx, id)).filter((u) => u !== auth.user.id)
+      } });
+    }
     const after = await eventDetail(tx, id);
-    await writeAudit(tx, { action: 'event.updated', actorUserId: auth.user.id, entityType: 'event', entityId: id, before, after, ctx });
+    await writeAudit(tx, { action: lineInput && !touchesDetails ? 'event.items_updated' : 'event.updated', actorUserId: auth.user.id, entityType: 'event', entityId: id, before, after, ctx });
     return after;
   });
 }

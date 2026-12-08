@@ -1,16 +1,17 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ApiClientError, formatQuantity, t, type AvailabilityResult, type EventDetail } from '@artoholic/shared';
+import { ApiClientError, formatDateTimeIST, formatQuantity, t, type AvailabilityResult, type EventDetail } from '@artoholic/shared';
 import { api } from '@/lib/api';
-import MapPinPicker from '@/components/MapPinPicker';
 import ItemPicker, { type CategoryOpt } from '@/components/ItemPicker';
 import MultiSelect from '@/components/MultiSelect';
 
 type Opt = { id: string; label: string };
 type Source = { kind: 'warehouse' | 'event'; id: string; qty: string };
 type Line = { itemId: string; label: string; qty: string; sources: Source[] };
-type Handover = { eventId: string; number: string; freeQty: string };
+type Handover = { eventId: string; number: string; name?: string; endsAt?: string; freeQty: string };
+/** create: everything; details: Admin edits the event (no items); items: the event's managers edit its items. */
+export type EventFormMode = 'create' | 'details' | 'items';
 
 const IST = '+05:30';
 /** datetime-local value (IST wall clock) ↔ ISO instant. */
@@ -19,14 +20,16 @@ const toLocal = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 330 * 
 /** Event Start Date defaults to the day after the items leave the warehouse (owner, 2026-12-08). */
 export const dayAfter = (local: string) => (local ? toLocal(new Date(Date.parse(`${local}:00${IST}`) + 86_400_000).toISOString()) : '');
 
-export default function EventForm({ event, categories, warehouses, eventManagers, storeManagers, types }: {
-  event?: EventDetail; items?: Opt[]; categories: CategoryOpt[]; warehouses: Opt[]; eventManagers: Opt[]; storeManagers: Opt[]; types: Opt[];
+export default function EventForm({ event, mode = event ? 'details' : 'create', categories, warehouses, eventManagers, storeManagers, types }: {
+  event?: EventDetail; mode?: EventFormMode; items?: Opt[]; categories: CategoryOpt[]; warehouses: Opt[]; eventManagers: Opt[]; storeManagers: Opt[]; types: Opt[];
 }) {
   const router = useRouter();
+  const showDetails = mode !== 'items';
+  const showItems = mode !== 'details';
+  const [focusLine, setFocusLine] = useState<number | null>(null);
   const [f, setF] = useState({
     name: event?.name ?? '', typeId: event?.typeId ?? '',
     venueName: event?.venueName ?? '', venueAddress: event?.venueAddress ?? '',
-    lat: event?.latitude == null ? '' : String(event.latitude), lng: event?.longitude == null ? '' : String(event.longitude),
     startsAt: toLocal(event?.startsAt ?? null), leaveWarehouseAt: toLocal(event?.leaveWarehouseAt ?? null),
     expectedReturnDate: event?.expectedReturnDate ?? '', notes: event?.notes ?? ''
   });
@@ -78,19 +81,37 @@ export default function EventForm({ event, categories, warehouses, eventManagers
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, sources: l.sources.map((s, m) => (m === k ? { ...s, ...patch } : s)) } : l)));
 
   function payload() {
-    return {
+    const details = showDetails ? {
       name: f.name, typeId: f.typeId || null, venueName: f.venueName, venueAddress: f.venueAddress,
-      latitude: f.lat === '' ? null : Number(f.lat), longitude: f.lng === '' ? null : Number(f.lng),
       // No end date on the form: the server ends the event on its expected return date.
       startsAt: toIso(f.startsAt), leaveWarehouseAt: leaveIso, expectedReturnDate: f.expectedReturnDate || null, notes: f.notes,
-      eventManagerIds: ems, storeManagerIds: sms,
+      eventManagerIds: ems, storeManagerIds: sms
+    } : {};
+    const items = showItems ? {
       lines: lines.filter((l) => l.itemId && Number(l.qty) > 0).map((l) => {
         const srcs = l.sources.length === 1 ? [{ ...l.sources[0]!, qty: l.qty }] : l.sources;
         return { itemId: l.itemId, plannedQty: l.qty, sources: srcs.filter((s) => s.id).map((s) => s.kind === 'warehouse'
           ? { type: 'warehouse' as const, warehouseId: s.id, qty: s.qty } : { type: 'event' as const, eventId: s.id, qty: s.qty }) };
       })
-    };
+    } : {};
+    return { ...details, ...items };
   }
+
+  const addItem = (x: { id: string; label: string } | null) => {
+    if (!x) return;
+    const at = lines.findIndex((l) => l.itemId === x.id);
+    if (at >= 0) { setFocusLine(at); return; }
+    setLines((ls) => [...ls, { itemId: x.id, label: x.label, qty: '', sources: [{ kind: 'warehouse', id: warehouses[0]?.id ?? '', qty: '' }] }]);
+    setFocusLine(lines.length);
+  };
+  useEffect(() => {
+    if (focusLine === null) return;
+    document.getElementById(`l-qty-${focusLine}`)?.focus();
+    setFocusLine(null);
+  }, [focusLine]);
+  const handoverLabel = (h: Handover) => (h.name !== undefined
+    ? t('ev.fromEventDetail', { number: h.number, name: h.name || '—', ends: h.endsAt ? formatDateTimeIST(h.endsAt).replace(/ IST$/, '') : '—', free: formatQuantity(h.freeQty, null) })
+    : t('ev.fromEvent', { number: `${h.number} (${formatQuantity(h.freeQty, null)})` }));
 
   async function save(schedule: boolean) {
     setBusy(true);
@@ -117,7 +138,8 @@ export default function EventForm({ event, categories, warehouses, eventManagers
 
   return (
     <form method="post" className="card" aria-label={event ? t('ev.edit') : t('ev.new')} onSubmit={(e) => { e.preventDefault(); void save(false); }}>
-      <h2>{event ? `${t('ev.edit')} · ${event.number}` : t('ev.new')}</h2>
+      <h2>{mode === 'items' && event ? t('ev.itemsTitle', { number: `${event.number}${event.name ? ` · ${event.name}` : ''}` }) : event ? `${t('ev.edit')} · ${event.number}` : t('ev.new')}</h2>
+      {showDetails ? (<>
       <div className="form-grid">
         <div><label htmlFor="f-name">{t('ev.name')}</label><input id="f-name" value={f.name} onChange={set('name')} /></div>
         <div>
@@ -139,12 +161,18 @@ export default function EventForm({ event, categories, warehouses, eventManagers
         <div><MultiSelect id="f-ems" label={t('ev.eventManagers')} options={eventManagers} value={ems} onChange={setEms} /></div>
         <div><MultiSelect id="f-sms" label={t('ev.storeManagers')} options={storeManagers} value={sms} onChange={setSms} /></div>
       </div>
-      <MapPinPicker lat={f.lat} lng={f.lng} onChange={(lat, lng) => setF({ ...f, lat, lng })} />
       <label htmlFor="f-notes">{t('ev.notes')}</label>
       <textarea id="f-notes" value={f.notes} onChange={set('notes')} />
       {event?.suggestedStoreManagers.length ? <p className="muted">{t('ev.suggested', { names: event.suggestedStoreManagers.map((s) => `${s.fullName} (${s.warehouseCode})`).join(', ') })}</p> : null}
+      </>) : null}
 
+      {showItems ? (<>
       <h3>{t('ev.items')}</h3>
+      <div className="quick-add">
+        <ItemPicker id="quick-add" label={t('ev.quickAdd')} categories={categories} value={null} clearOnPick onChange={addItem} />
+        <p className="hint">{t('ev.quickAddHint')}</p>
+      </div>
+      {lines.length === 0 ? <p className="muted">{t('ev.noItems')}</p> : null}
       {lines.map((l, i) => (
         <div key={i} className="line-card">
           <div style={{ display: 'flex', gap: 8, alignItems: 'end', flexWrap: 'wrap' }}>
@@ -171,7 +199,7 @@ export default function EventForm({ event, categories, warehouses, eventManagers
                   }}>
                     <option value="warehouse:" />
                     {warehouses.map((w) => <option key={w.id} value={`warehouse:${w.id}`}>{w.label}</option>)}
-                    {(handovers[l.itemId] ?? []).map((h) => <option key={h.eventId} value={`event:${h.eventId}`}>{t('ev.fromEvent', { number: `${h.number} (${formatQuantity(h.freeQty, null)})` })}</option>)}
+                    {(handovers[l.itemId] ?? []).map((h) => <option key={h.eventId} value={`event:${h.eventId}`}>{handoverLabel(h)}</option>)}
                   </select>
                 </div>
                 {l.sources.length > 1 ? (
@@ -193,11 +221,13 @@ export default function EventForm({ event, categories, warehouses, eventManagers
           <button type="button" className="secondary" onClick={() => updLine(i, { sources: [...l.sources, { kind: 'warehouse', id: '', qty: '' }] })}>{t('ev.split')}</button>
         </div>
       ))}
-      <button type="button" className="secondary" onClick={() => setLines((ls) => [...ls, { itemId: '', label: '', qty: '', sources: [{ kind: 'warehouse', id: warehouses[0]?.id ?? '', qty: '' }] }])}>{t('ev.addLine')}</button>
+      </>) : null}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
-        {!event || event.status === 'draft' ? <button type="submit" className="secondary" disabled={busy}>{t('ev.saveDraft')}</button> : null}
-        <button type="button" disabled={busy} onClick={() => void save(true)}>{event && event.status !== 'draft' ? t('ev.save') : t('ev.saveSchedule')}</button>
+        {mode === 'items' ? <button type="submit" disabled={busy}>{t('ev.saveItems')}</button> : (<>
+          {!event || event.status === 'draft' ? <button type="submit" className="secondary" disabled={busy}>{t('ev.saveDraft')}</button> : null}
+          <button type="button" disabled={busy} onClick={() => void save(true)}>{event && event.status !== 'draft' ? t('ev.save') : t('ev.saveSchedule')}</button>
+        </>)}
       </div>
       {msg ? <p role="alert" className="error">{msg}</p> : null}
     </form>

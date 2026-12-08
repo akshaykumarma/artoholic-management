@@ -18,7 +18,8 @@ export const GET = api(async (_req, ctx, params) => {
 
 export const POST = api(async (req, ctx, params) => {
   const auth = await requireSession(ctx);
-  requirePermission(auth, 'events.manage');
+  // Only the event's assigned Event/Store Managers add items (checked in addRound).
+  requirePermission(auth, 'events.view');
   const { lines } = await parseBody(req, newRoundSchema);
   return Response.json(await addRound(auth, id.parse(params.id), lines, ctx), { status: 201 });
 });

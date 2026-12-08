@@ -94,6 +94,9 @@ export const eventSchema = z.object({
       warehouseCode: z.string().nullable(),
       eventId: z.string().uuid().nullable(),
       eventNumber: z.string().nullable(),
+      eventName: z.string().nullable().optional(),
+      eventEndsAt: z.string().nullable().optional(),
+      eventVenue: z.string().nullable().optional(),
       qty: z.string(),
       reservedQty: z.string()
     }))

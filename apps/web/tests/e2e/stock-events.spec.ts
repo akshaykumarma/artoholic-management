@@ -18,10 +18,12 @@ test('event form shows live availability and saves a draft (005 quickstart 1)', 
   await expect(page.getByLabel('Site contact')).toHaveCount(0);
   await page.getByLabel('Event Start Date').fill('2027-01-10T18:00');
   await page.getByLabel('Expected return date').fill('2027-01-12');
-  await page.getByRole('button', { name: 'Add item' }).click();
-  await page.getByLabel('Item', { exact: true }).fill('chiavari');
+  // No latitude/longitude on the form; items are added by typing and choosing a suggestion.
+  await expect(page.getByLabel('Latitude')).toHaveCount(0);
+  await page.getByLabel('Add item', { exact: true }).fill('chiavari');
   await page.getByRole('option', { name: /ITM-00001 · White Chiavari Chair/ }).click();
   await expect(page.getByLabel('Item', { exact: true })).toHaveValue('ITM-00001 · White Chiavari Chair');
+  await expect(page.getByLabel('Quantity', { exact: true })).toBeFocused();
   await page.getByLabel('Quantity', { exact: true }).fill('50');
   await expect(page.getByTestId('avail-0-0')).toHaveText('37 available — 13 short');
   await page.getByLabel('Quantity', { exact: true }).fill('20');
@@ -29,6 +31,12 @@ test('event form shows live availability and saves a draft (005 quickstart 1)', 
   await page.getByRole('button', { name: 'Save draft' }).click();
   await expect(page.getByRole('heading', { name: /Sharma–Verma wedding · EVT-\d{4}-0001/ })).toBeVisible();
   await expect(page.getByText('Draft', { exact: true })).toBeVisible();
+  // History shows who created it, with the items.
+  await expect(page.getByTestId('event-history').getByText('Created the event')).toBeVisible();
+  await expect(page.getByTestId('event-history').getByText('Items: White Chiavari Chair × 20')).toBeVisible();
+  // The Admin edits details; items are left to the event's managers.
+  await expect(page.getByRole('link', { name: 'Edit details' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Edit items' })).toHaveCount(0);
 
   // The draft appears in the "New" column of the Events dashboard, and the list view shows it too.
   await page.goto('/', { waitUntil: 'networkidle' });
