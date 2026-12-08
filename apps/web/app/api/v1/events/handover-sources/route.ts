@@ -10,7 +10,7 @@ const query = z.object({ itemId: z.string().uuid(), leaveAt: z.string().datetime
 
 export const GET = api(async (req, ctx) => {
   const auth = await requireSession(ctx);
-  requirePermission(auth, 'events.manage');
+  requirePermission(auth, 'events.view');
   const q = query.parse(Object.fromEntries(new URL(req.url).searchParams));
   return Response.json({ items: await handoverSources(q.itemId, q.leaveAt, q.eventId) });
 });

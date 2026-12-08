@@ -8,6 +8,6 @@ export const dynamic = 'force-dynamic';
 
 export const POST = api(async (req, ctx) => {
   const auth = await requireSession(ctx);
-  requirePermission(auth, 'events.manage');
+  requirePermission(auth, 'events.view');
   return Response.json(await checkAvailability(await parseBody(req, availabilityRequestSchema)));
 });

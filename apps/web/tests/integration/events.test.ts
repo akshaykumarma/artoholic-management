@@ -11,11 +11,14 @@ import { GET as today } from '../../app/api/v1/events/today/route';
 import { GET as calendar } from '../../app/api/v1/events/calendar/route';
 import { PATCH as patchWh } from '../../app/api/v1/warehouses/[id]/route';
 import { webSessionFor, type WebSession } from '../session-helpers';
-import { basicStock, warehouse, opening } from '../inventory-helpers';
+import { basicStock, warehouse, opening, item } from '../inventory-helpers';
+import { eventHistory } from '../../server/events/history';
+import type { Authenticated } from '../../server/auth/sessions';
 import { balanceOf } from '../../server/stock/balances';
 import { runEventReminders } from '../../server/jobs/events/reminders';
 import { reservationMismatches } from '../../server/jobs/events/reservation-check';
-import { getPool } from '../../db/client';
+import { getPool, withTransaction } from '../../db/client';
+import { ensureSteps } from '../../server/checklists/steps';
 import { makeReq } from '../request';
 
 type As = WebSession['as'];
@@ -150,7 +153,7 @@ describe('over-booking (005 US2, owner decision Q4)', () => {
 
     // Reduce the clashing event to 60 → the warning clears and the same people are told.
     const fresh = first.json;
-    const p = await patchEvent(makeReq('PATCH', '/x', { ...admin.as, headers: { 'if-match': String(fresh.version) }, body: {
+    const p = await patchEvent(makeReq('PATCH', '/x', { ...em.as, headers: { 'if-match': String(fresh.version) }, body: {
       lines: [{ itemId: chair.id, plannedQty: '60', sources: [{ type: 'warehouse', warehouseId: wh.id, qty: '60' }] }]
     } }), { params: { id: fresh.id } });
     expect(p.status).toBe(200);
@@ -218,7 +221,7 @@ describe('edit, cancel, copy (005 US4)', () => {
   it('follows quantity edits, releases on cancel, refuses cancel after dispatch', async () => {
     const { admin, em, sm, chair, wh } = await setup();
     const { json } = await create(admin.as, body({ em: em.user.id, sm: sm.user.id, itemId: chair.id, qty: '50', warehouseId: wh.id }));
-    const p = await patchEvent(makeReq('PATCH', '/x', { ...admin.as, headers: { 'if-match': String(json.version) }, body: {
+    const p = await patchEvent(makeReq('PATCH', '/x', { ...sm.as, headers: { 'if-match': String(json.version) }, body: {
       lines: [{ itemId: chair.id, plannedQty: '40', sources: [{ type: 'warehouse', warehouseId: wh.id, qty: '40' }] }]
     } }), { params: { id: json.id } });
     expect(p.status).toBe(200);
@@ -292,5 +295,112 @@ describe('reminders and checks (005 US6, SC-005)', () => {
     const { admin, em, chair, wh } = await setup();
     await create(admin.as, body({ em: em.user.id, itemId: chair.id, qty: '30', warehouseId: wh.id }));
     expect(await reservationMismatches(getPool())).toEqual([]);
+  });
+});
+
+describe('who edits what (owner, 2026-12-08)', () => {
+  it('Admins edit details at any stage until closed; only the event’s managers edit items, before dispatch', async () => {
+    const { admin, em, sm, chair, wh } = await setup();
+    const { json } = await create(admin.as, body({ em: em.user.id, sm: sm.user.id, itemId: chair.id, qty: '10', warehouseId: wh.id }));
+    const lines = (qty: string) => [{ itemId: chair.id, plannedQty: qty, sources: [{ type: 'warehouse', warehouseId: wh.id, qty }] }];
+
+    const adminItems = await patchEvent(makeReq('PATCH', '/x', { ...admin.as, headers: { 'if-match': String(json.version) }, body: { lines: lines('12') } }), { params: { id: json.id } });
+    expect(adminItems.status).toBe(403);
+    const emDetails = await patchEvent(makeReq('PATCH', '/x', { ...em.as, headers: { 'if-match': String(json.version) }, body: { name: 'Renamed' } }), { params: { id: json.id } });
+    expect(emDetails.status).toBe(403);
+    const otherEm = await webSessionFor(['event_manager']);
+    const notAssigned = await patchEvent(makeReq('PATCH', '/x', { ...otherEm.as, headers: { 'if-match': String(json.version) }, body: { lines: lines('12') } }), { params: { id: json.id } });
+    expect(notAssigned.status).toBe(403);
+
+    const ok = await patchEvent(makeReq('PATCH', '/x', { ...em.as, headers: { 'if-match': String(json.version) }, body: { lines: lines('12') } }), { params: { id: json.id } });
+    expect(ok.status).toBe(200);
+    const v = (await ok.json()).version as number;
+
+    await getPool().query("UPDATE events SET status = 'at_site' WHERE id = $1", [json.id]);
+    const late = await patchEvent(makeReq('PATCH', '/x', { ...admin.as, headers: { 'if-match': String(v) }, body: { name: 'Renamed on site', notes: 'Gate 3' } }), { params: { id: json.id } });
+    expect(late.status).toBe(200);
+    expect((await late.json()).name).toBe('Renamed on site');
+    const lateItems = await patchEvent(makeReq('PATCH', '/x', { ...em.as, headers: { 'if-match': String(v + 1) }, body: { lines: lines('15') } }), { params: { id: json.id } });
+    expect((await lateItems.json()).error.code).toBe('EVENT_STATE');
+
+    await getPool().query("UPDATE events SET status = 'closed' WHERE id = $1", [json.id]);
+    const closed = await patchEvent(makeReq('PATCH', '/x', { ...admin.as, headers: { 'if-match': String(v + 1) }, body: { name: 'Too late' } }), { params: { id: json.id } });
+    expect((await closed.json()).error.code).toBe('EVENT_STATE');
+  });
+
+  it('adding an item notifies Admins, Event Managers and Store Managers (not the person who added it)', async () => {
+    const { admin, em, sm, chair, wh } = await setup();
+    const cat = (await getPool().query<{ category_id: string }>('SELECT category_id FROM items WHERE id = $1', [chair.id])).rows[0]!.category_id;
+    const { json } = await create(admin.as, body({ em: em.user.id, sm: sm.user.id, itemId: chair.id, qty: '10', warehouseId: wh.id }));
+    const table = await item(admin.as, { name: 'Round Table', categoryId: cat, trackingType: 'counted' });
+    expect((await opening(admin.as, [{ itemId: table.id, locationId: wh.defaultLocationId, quantity: '20' }])).status).toBe(201);
+    const res = await patchEvent(makeReq('PATCH', '/x', { ...em.as, headers: { 'if-match': String(json.version) }, body: { lines: [
+      { itemId: chair.id, plannedQty: '10', sources: [{ type: 'warehouse', warehouseId: wh.id, qty: '10' }] },
+      { itemId: table.id, plannedQty: '4', sources: [{ type: 'warehouse', warehouseId: wh.id, qty: '4' }] }
+    ] } }), { params: { id: json.id } });
+    expect(res.status).toBe(200);
+    const added = await outbox('event.items_added');
+    expect(added).toHaveLength(1);
+    expect(added[0]!.payload.items).toBe('Round Table × 4');
+    expect(added[0]!.payload.recipientIds).toEqual(expect.arrayContaining([admin.user.id, sm.user.id]));
+    expect(added[0]!.payload.recipientIds).not.toContain(em.user.id);
+
+    // Lowering a quantity is not an addition.
+    const v = (await res.json()).version as number;
+    await patchEvent(makeReq('PATCH', '/x', { ...em.as, headers: { 'if-match': String(v) }, body: { lines: [
+      { itemId: chair.id, plannedQty: '8', sources: [{ type: 'warehouse', warehouseId: wh.id, qty: '8' }] }
+    ] } }), { params: { id: json.id } });
+    expect(await outbox('event.items_added')).toHaveLength(1);
+  });
+
+  it('keeps a readable history that every assignee can see', async () => {
+    const { admin, em, sm, chair, wh } = await setup();
+    const { json } = await create(admin.as, body({ em: em.user.id, sm: sm.user.id, itemId: chair.id, qty: '10', warehouseId: wh.id }));
+    const r1 = await patchEvent(makeReq('PATCH', '/x', { ...admin.as, headers: { 'if-match': String(json.version) }, body: { venueName: 'Lalit Ashok' } }), { params: { id: json.id } });
+    const v = (await r1.json()).version as number;
+    await patchEvent(makeReq('PATCH', '/x', { ...em.as, headers: { 'if-match': String(v) }, body: { lines: [
+      { itemId: chair.id, plannedQty: '25', sources: [{ type: 'warehouse', warehouseId: wh.id, qty: '25' }] }
+    ] } }), { params: { id: json.id } });
+    const smAuth = { user: { id: sm.user.id, fullName: 'SM', username: sm.user.username, roles: ['store_manager'], mustChangePassword: false } } as unknown as Authenticated;
+    const h = await eventHistory(smAuth, json.id);
+    const titles = h.map((x) => x.title);
+    expect(titles).toEqual(expect.arrayContaining(['Created the event', 'Updated the event', 'Updated the items']));
+    expect(h.find((x) => x.title === 'Updated the event')!.details).toContain('Venue name: Palace Grounds → Lalit Ashok');
+    expect(h.find((x) => x.title === 'Updated the items')!.details).toContain('White Chiavari Chair: 10 → 25');
+    const { rows: [emRow] } = await getPool().query<{ full_name: string }>('SELECT full_name FROM users WHERE id = $1', [em.user.id]);
+    expect(h.find((x) => x.title === 'Updated the items')!.actor).toBe(emRow!.full_name);
+  });
+});
+
+describe('editing items after the checklists were opened', () => {
+  it('keeps checklist entries for unchanged lines and adds entries for new ones', async () => {
+    const { admin, em, sm, chair, wh } = await setup();
+    const { json } = await create(admin.as, body({ em: em.user.id, sm: sm.user.id, itemId: chair.id, qty: '10', warehouseId: wh.id }));
+    await withTransaction((tx) => ensureSteps(tx, json.id));
+    const entries = async () => (await getPool().query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM checklist_entries ce JOIN checklist_steps st ON st.id = ce.step_id JOIN dispatch_rounds r ON r.id = st.round_id WHERE r.event_id = $1`, [json.id])).rows[0]!.n;
+    const before = await entries();
+    expect(before).toBeGreaterThan(0);
+    await getPool().query(
+      `UPDATE checklist_entries SET note = 'checked twice' WHERE event_line_source_id IN
+         (SELECT s.id FROM event_line_sources s JOIN event_lines l ON l.id = s.event_line_id WHERE l.event_id = $1)`, [json.id]);
+    const cat = (await getPool().query<{ category_id: string }>('SELECT category_id FROM items WHERE id = $1', [chair.id])).rows[0]!.category_id;
+    const table = await item(admin.as, { name: 'Round Table', categoryId: cat, trackingType: 'counted' });
+    await opening(admin.as, [{ itemId: table.id, locationId: wh.defaultLocationId, quantity: '20' }]);
+    const res = await patchEvent(makeReq('PATCH', '/x', { ...em.as, headers: { 'if-match': String(json.version) }, body: { lines: [
+      { itemId: chair.id, plannedQty: '12', sources: [{ type: 'warehouse', warehouseId: wh.id, qty: '12' }] },
+      { itemId: table.id, plannedQty: '4', sources: [{ type: 'warehouse', warehouseId: wh.id, qty: '4' }] }
+    ] } }), { params: { id: json.id } });
+    expect(res.status).toBe(200);
+    expect(await entries()).toBe(before * 2);
+    const kept = await getPool().query("SELECT 1 FROM checklist_entries WHERE note = 'checked twice'");
+    expect(kept.rowCount).toBe(before);
+    // Removing the table again drops its entries; the chair's stay.
+    const v = (await res.json()).version as number;
+    const res2 = await patchEvent(makeReq('PATCH', '/x', { ...em.as, headers: { 'if-match': String(v) }, body: { lines: [
+      { itemId: chair.id, plannedQty: '12', sources: [{ type: 'warehouse', warehouseId: wh.id, qty: '12' }] }
+    ] } }), { params: { id: json.id } });
+    expect(res2.status).toBe(200);
+    expect(await entries()).toBe(before);
   });
 });

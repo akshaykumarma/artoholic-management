@@ -15,22 +15,26 @@ export default async function ApprovalsPage() {
   return (
     <>
       <section className="card">
-        <h2>{t('ck.title')}</h2>
-        <h3>{t('ck.myTasks')}</h3>
+        <h1 className="page-title">{t('ck.title')}</h1>
+        <h2>{t('ck.myTasks')}</h2>
         {steps.length ? (
-          <ul>
+          <ol className="steps">
             {steps.map((s) => (
               <li key={s.stepId}>
-                <Link href={`/events/${s.eventId}/checklists/${s.stepId}`}>{[t(`ck.step.${s.step}` as MessageKey), s.warehouseCode, `${s.eventNumber} · ${s.eventName}`].filter(Boolean).join(' · ')}</Link>
-                {s.leaveWarehouseAt ? ` · ${formatDateTimeIST(s.leaveWarehouseAt)}` : ''}
+                <Link href={`/events/${s.eventId}/checklists/${s.stepId}`} className="step-card">
+                  <span className="step-card__body">
+                    <span className="step-card__name">{[t(`ck.step.${s.step}` as MessageKey), s.warehouseCode].filter(Boolean).join(' · ')}</span>
+                    <span className="step-card__status">{`${s.eventNumber} · ${s.eventName}`}{s.leaveWarehouseAt ? ` · ${formatDateTimeIST(s.leaveWarehouseAt).replace(/ IST$/, '')}` : ''}</span>
+                  </span>
+                </Link>
               </li>
             ))}
-          </ul>
+          </ol>
         ) : <p className="muted">{t('ck.noTasks')}</p>}
       </section>
       {can(auth, 'damage.report') ? (
-        <section className="card">
-          <h3>{t('ck.damageReports')}</h3>
+        <section className="card table-card">
+          <h2>{t('ck.damageReports')}</h2>
           {reports.length ? (
             <table>
               <tbody>

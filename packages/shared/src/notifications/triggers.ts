@@ -25,6 +25,7 @@ const eventPath = (p: Payload) => s(p.link) || `/events/${s(p.eventId)}`;
 export const TRIGGERS: Record<string, TriggerDef> = {
   'event.scheduled': { group: 'events', channels: ['push', 'whatsapp'], recipients: 'payload', path: eventPath },
   'event.changed': { group: 'events', channels: ['push'], recipients: 'payload', path: eventPath },
+  'event.items_added': { group: 'events', channels: ['push'], recipients: 'payload', path: eventPath },
   'event.unassigned': { group: 'events', channels: ['push'], recipients: 'payload', path: eventPath },
   'event.cancelled': { group: 'events', channels: ['push', 'whatsapp'], recipients: 'payload', path: eventPath },
   'event.round_added': { group: 'events', channels: ['push', 'whatsapp'], recipients: 'payload', path: eventPath },

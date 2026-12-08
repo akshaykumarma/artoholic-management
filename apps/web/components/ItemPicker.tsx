@@ -11,9 +11,9 @@ type ApiItem = { id: string; code: string; name: string; categoryName: string | 
  * Search an item by typing (code or name) with suggestions, narrowed by category (owner, 2026-12-08).
  * Calls GET /api/v1/catalogue/items, so it is not limited to the first page of the catalogue.
  */
-export default function ItemPicker({ id, label, value, categories, onChange, showAvailable = true }: {
+export default function ItemPicker({ id, label, value, categories, onChange, showAvailable = true, clearOnPick = false }: {
   id: string; label: string; value: PickedItem | null; categories: CategoryOpt[];
-  onChange: (item: PickedItem | null) => void; showAvailable?: boolean;
+  onChange: (item: PickedItem | null) => void; showAvailable?: boolean; clearOnPick?: boolean;
 }) {
   const listId = useId();
   const [q, setQ] = useState(value?.label ?? '');
@@ -51,7 +51,7 @@ export default function ItemPicker({ id, label, value, categories, onChange, sho
   const pick = (x: ApiItem) => {
     const item = { id: x.id, label: `${x.code} · ${x.name}`, categoryName: x.categoryName, available: x.available };
     onChange(item);
-    setQ(item.label);
+    setQ(clearOnPick ? '' : item.label);
     setOpen(false);
   };
 
@@ -68,7 +68,7 @@ export default function ItemPicker({ id, label, value, categories, onChange, sho
             id={id} role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list" autoComplete="off"
             placeholder={t('item.search')} value={q}
             onFocus={() => setOpen(true)}
-            onChange={(e) => { setQ(e.target.value); setOpen(true); if (value) onChange(null); }}
+            onChange={(e) => { setQ(e.target.value); setOpen(true); if (value && !clearOnPick) onChange(null); }}
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, hits.length - 1)); }
               else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }

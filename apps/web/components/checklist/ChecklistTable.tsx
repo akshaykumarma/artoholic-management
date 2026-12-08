@@ -125,22 +125,24 @@ export default function ChecklistTable({ step, canPerform }: { step: Step; canPe
   const isReceipt = step.step === 'site_receipt' || step.step === 'warehouse_receipt';
 
   return (
-    <section className="card">
+    <section className="card checklist-card">
+      <div className="section-head">
+        <h2>{t('ck.items')}</h2>
+        <span className="muted" data-testid="ck-progress">{t('ck.doneCount', { done: step.rows.filter((r) => entries[r.entryId]?.done).length, total: step.rows.length })}</span>
+      </div>
+      <div className="progress" aria-hidden="true"><span style={{ width: `${step.rows.length ? (100 * step.rows.filter((r) => entries[r.entryId]?.done).length) / step.rows.length : 0}%` }} /></div>
       {step.submittedAt ? <p role="status">{t('ck.submitted', { who: step.submittedBy ?? '', when: formatDateTimeIST(step.submittedAt) })}</p> : null}
       {!step.ready && step.status !== 'submitted' ? <p className="muted">{t('ck.notReady')}</p> : null}
       {restored && !locked ? <p className="muted">{t('ck.restored')}</p> : null}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'end', flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 180 }}>
-          <label htmlFor="ck-q">{t('ck.searchLines')}</label>
-          <input id="ck-q" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-        <label style={{ fontWeight: 400, display: 'flex', gap: 8, alignItems: 'center', minHeight: 44 }}>
-          <input type="checkbox" checked={notDone} onChange={(e) => setNotDone(e.target.checked)} style={{ width: 20, minHeight: 20 }} />
+      <div className="toolbar">
+        <input id="ck-q" type="search" aria-label={t('ck.searchLines')} placeholder={t('ck.searchLines')} value={q} onChange={(e) => setQ(e.target.value)} />
+        <label className="check">
+          <input type="checkbox" checked={notDone} onChange={(e) => setNotDone(e.target.checked)} />
           {t('ck.notDoneOnly')}
         </label>
       </div>
-      <div style={{ overflowX: 'auto' }}>
-        <table>
+      <div className="table-card">
+        <table className="responsive checklist-table">
           <thead>
             <tr>
               <th>{t('ck.done')}</th><th>{t('ck.item')}</th><th>{isDispatch ? t('ck.planned') : t('ck.expected')}</th>
@@ -158,10 +160,10 @@ export default function ChecklistTable({ step, canPerform }: { step: Step; canPe
               const e = entries[r.entryId]!;
               const short = isDispatch && n(e.dispatched).lt(r.expected);
               return (
-                <tr key={r.entryId}>
-                  <td><input type="checkbox" aria-label={`${t('ck.done')} · ${r.itemName}`} disabled={locked} checked={!!e.done} onChange={(x) => update(r.entryId, { done: x.target.checked })} style={{ width: 20, minHeight: 20 }} /></td>
-                  <td>
-                    {`${r.itemCode} · ${r.itemName}`}
+                <tr key={r.entryId} className={e.done ? 'row-done' : undefined}>
+                  <td data-label={t('ck.done')}><input type="checkbox" aria-label={`${t('ck.done')} · ${r.itemName}`} disabled={locked} checked={!!e.done} onChange={(x) => update(r.entryId, { done: x.target.checked })} style={{ width: 20, minHeight: 20 }} /></td>
+                  <td data-label={t('ck.item')} className="ck-item">
+                    <strong>{`${r.itemCode} · ${r.itemName}`}</strong>
                     <div className="muted">{[r.usualBin, r.sourceLabel].filter(Boolean).join(' · ')}</div>
                     {r.pieceOptions.length ? (
                       <select aria-label={`${t('ck.piece')} · ${r.itemName}`} disabled={locked} value={e.pieceId ?? ''} onChange={(x) => update(r.entryId, { pieceId: x.target.value || null })}>
@@ -170,11 +172,11 @@ export default function ChecklistTable({ step, canPerform }: { step: Step; canPe
                       </select>
                     ) : null}
                   </td>
-                  <td>{formatQuantity(r.expected, r.unitCode)}</td>
+                  <td data-label={isDispatch ? t('ck.planned') : t('ck.expected')}>{formatQuantity(r.expected, r.unitCode)}</td>
                   {isDispatch ? (
                     <>
-                      <td>{num(r, 'dispatched', t('ck.dispatched'))}</td>
-                      <td>{short ? (
+                      <td data-label={t('ck.dispatched')}>{num(r, 'dispatched', t('ck.dispatched'))}</td>
+                      <td data-label={t('ck.reason')}>{short ? (
                         <select aria-label={`${t('ck.reason')} · ${r.itemName}`} disabled={locked} value={e.shortReason ?? ''} onChange={(x) => update(r.entryId, { shortReason: (x.target.value || null) as EntryInput['shortReason'] })}>
                           <option value="" />
                           {SHORT_REASONS.map((s) => <option key={s} value={s}>{t(`ck.reason.${s}` as MessageKey)}</option>)}
@@ -182,11 +184,11 @@ export default function ChecklistTable({ step, canPerform }: { step: Step; canPe
                       ) : null}</td>
                     </>
                   ) : null}
-                  {isReceipt ? <><td>{num(r, 'received', t('ck.received'))}</td><td>{num(r, 'damaged', t('ck.damaged'))}</td></> : null}
+                  {isReceipt ? <><td data-label={t('ck.received')}>{num(r, 'received', t('ck.received'))}</td><td data-label={t('ck.damaged')}>{num(r, 'damaged', t('ck.damaged'))}</td></> : null}
                   {isReturn ? (
                     <>
-                      <td>{num(r, 'returned', t('ck.returned'))}</td>
-                      <td>{r.handoverOptions.length ? (
+                      <td data-label={t('ck.returned')}>{num(r, 'returned', t('ck.returned'))}</td>
+                      <td data-label={t('ck.handedOver')}>{r.handoverOptions.length ? (
                         <>
                           {num(r, 'handedOver', t('ck.handedOver'))}
                           <select aria-label={`${t('ck.handoverTo')} · ${r.itemName}`} disabled={locked} value={e.handoverEventId ?? ''} onChange={(x) => update(r.entryId, { handoverEventId: x.target.value || null })}>
@@ -195,22 +197,22 @@ export default function ChecklistTable({ step, canPerform }: { step: Step; canPe
                           </select>
                         </>
                       ) : null}</td>
-                      <td>{r.trackingType === 'counted' ? null : num(r, 'consumed', t('ck.consumed'))}{r.trackingType === 'cut' ? num(r, 'remainingLength', t('ck.remaining')) : null}</td>
-                      <td>{num(r, 'damaged', t('ck.damaged'))}</td>
+                      <td data-label={t('ck.consumed')}>{r.trackingType === 'counted' ? null : num(r, 'consumed', t('ck.consumed'))}{r.trackingType === 'cut' ? num(r, 'remainingLength', t('ck.remaining')) : null}</td>
+                      <td data-label={t('ck.damaged')}>{num(r, 'damaged', t('ck.damaged'))}</td>
                     </>
                   ) : null}
-                  {!isDispatch ? <td>{formatQuantity(missingOf(r, e).toFixed(3), r.unitCode)}</td> : null}
+                  {!isDispatch ? <td data-label={t('ck.missing')}>{formatQuantity(missingOf(r, e).toFixed(3), r.unitCode)}</td> : null}
                   {step.step === 'warehouse_receipt' ? (
-                    <td>
+                    <td data-label={t('ck.bin')}>
                       <select aria-label={`${t('ck.bin')} · ${r.itemName}`} disabled={locked} value={e.binLocationId ?? ''} onChange={(x) => update(r.entryId, { binLocationId: x.target.value || null })}>
                         <option value="" />
                         {step.bins.map((b) => <option key={b.id} value={b.id}>{b.code}</option>)}
                       </select>
                     </td>
                   ) : null}
-                  <td><input aria-label={`${t('ck.note')} · ${r.itemName}`} disabled={locked} value={e.note ?? ''} onChange={(x) => update(r.entryId, { note: x.target.value })} /></td>
+                  <td data-label={t('ck.note')}><input aria-label={`${t('ck.note')} · ${r.itemName}`} disabled={locked} value={e.note ?? ''} onChange={(x) => update(r.entryId, { note: x.target.value })} /></td>
                   {!isDispatch ? (
-                    <td>
+                    <td data-label={t('ck.photos')}>
                       <span className="muted">{t('ck.photoCount', { n: e.photoKeys?.length ?? 0 })}</span>
                       {!locked ? <input type="file" accept="image/*" capture="environment" aria-label={`${t('ck.addPhoto')} · ${r.itemName}`} onChange={(x) => void addPhoto(r.entryId, x.target.files?.[0])} /> : null}
                       {r.recheckReportId ? <Recheck reportId={r.recheckReportId} itemName={r.itemName} /> : null}
@@ -239,7 +241,7 @@ export default function ChecklistTable({ step, canPerform }: { step: Step; canPe
         </div>
       ) : null}
       {!locked ? (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+        <div className="sticky-actions">
           <button type="button" className="secondary" disabled={busy} onClick={() => void saveProgress()}>{t('ck.saveProgress')}</button>
           <button type="button" disabled={busy} onClick={() => void submit()}>{t('ck.submit')}</button>
         </div>
