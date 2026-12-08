@@ -6,7 +6,7 @@ test('ad-hoc count → submit → approve the variance (007 quickstart 4)', asyn
   await page.getByLabel('Username, email or phone').fill('owner');
   await page.getByLabel('Password').fill('e2e-password-123');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome, Owner' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Events dashboard', level: 1 })).toBeVisible();
 
   await page.goto('/counts', { waitUntil: 'networkidle' });
   const form = page.getByRole('form', { name: 'Start a count now' });

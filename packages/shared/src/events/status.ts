@@ -25,3 +25,28 @@ export const COMMITTED_STATUSES: readonly EventStatus[] = ['scheduled', 'dispatc
 export function isEditable(status: EventStatus): boolean {
   return status === 'draft' || status === 'scheduled';
 }
+
+/**
+ * Events dashboard columns (owner, 2026-12-08). Each column groups lifecycle statuses; the lifecycle itself is
+ * unchanged and still moves only through the event checklists.
+ */
+export const BOARD_COLUMNS = ['new', 'dispatched', 'in_progress', 'completed', 'at_store', 'closed'] as const;
+export type BoardColumn = (typeof BOARD_COLUMNS)[number];
+const COLUMN_OF: Record<EventStatus, BoardColumn | null> = {
+  draft: 'new',
+  scheduled: 'new',
+  dispatching: 'dispatched',
+  in_transit: 'dispatched',
+  at_site: 'in_progress',
+  returning: 'completed',
+  reconciling: 'at_store',
+  closed: 'closed',
+  cancelled: null
+};
+/** The dashboard column for a status; cancelled events sit outside the board. */
+export function boardColumn(status: EventStatus): BoardColumn | null {
+  return COLUMN_OF[status];
+}
+export function statusesInColumn(column: BoardColumn): EventStatus[] {
+  return EVENT_STATUSES.filter((s) => COLUMN_OF[s] === column);
+}

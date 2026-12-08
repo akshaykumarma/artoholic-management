@@ -87,7 +87,6 @@ export function EventScreen({ id, onOpenStep }: { id: string; onOpenStep?: (step
       {e.startsAt ? <Text>{`${t('ev.starts')}: ${formatDateTimeIST(e.startsAt)}`}</Text> : null}
       <Text>{`${t('ev.eventManagers')}: ${e.eventManagers.map((m) => m.fullName).join(', ')}`}</Text>
       <Text>{`${t('ev.storeManagers')}: ${e.storeManagers.map((m) => m.fullName).join(', ')}`}</Text>
-      {e.siteContactName ? <Text>{`${t('ev.siteContact')}: ${e.siteContactName} ${e.siteContactPhone ?? ''}`}</Text> : null}
       {rounds?.rounds.map((r) => (
         <View key={r.id}>
           <Text style={{ fontWeight: '600', marginTop: 12 }}>{rounds.rounds.length > 1 ? `${t('ck.checklists')} · ${t('ck.round', { n: r.round })}` : t('ck.checklists')}</Text>

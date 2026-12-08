@@ -41,7 +41,7 @@ test('create user → forced change → reset by code → deactivate (002 quicks
   await meena.getByLabel('Current password').fill('marigold-tent-42');
   await meena.getByLabel('New password', { exact: true }).fill('saffron-stage-77');
   await meena.getByRole('button', { name: 'Save password' }).click();
-  await expect(meena.getByRole('heading', { name: 'Welcome, Meena' })).toBeVisible();
+  await expect(meena.getByRole('heading', { name: 'Events dashboard', level: 1 })).toBeVisible();
 
   // She forgets it and resets with the WhatsApp code.
   const reset = await browser.newPage();

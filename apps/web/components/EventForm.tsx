@@ -4,32 +4,36 @@ import { useRouter } from 'next/navigation';
 import { ApiClientError, formatQuantity, t, type AvailabilityResult, type EventDetail } from '@artoholic/shared';
 import { api } from '@/lib/api';
 import MapPinPicker from '@/components/MapPinPicker';
+import ItemPicker, { type CategoryOpt } from '@/components/ItemPicker';
+import MultiSelect from '@/components/MultiSelect';
 
 type Opt = { id: string; label: string };
 type Source = { kind: 'warehouse' | 'event'; id: string; qty: string };
-type Line = { itemId: string; qty: string; sources: Source[] };
+type Line = { itemId: string; label: string; qty: string; sources: Source[] };
 type Handover = { eventId: string; number: string; freeQty: string };
 
 const IST = '+05:30';
 /** datetime-local value (IST wall clock) ↔ ISO instant. */
 const toIso = (v: string) => (v ? new Date(`${v}:00${IST}`).toISOString() : null);
 const toLocal = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 330 * 60_000).toISOString().slice(0, 16) : '');
+/** Event Start Date defaults to the day after the items leave the warehouse (owner, 2026-12-08). */
+export const dayAfter = (local: string) => (local ? toLocal(new Date(Date.parse(`${local}:00${IST}`) + 86_400_000).toISOString()) : '');
 
-export default function EventForm({ event, items, warehouses, eventManagers, storeManagers, types }: {
-  event?: EventDetail; items: Opt[]; warehouses: Opt[]; eventManagers: Opt[]; storeManagers: Opt[]; types: Opt[];
+export default function EventForm({ event, categories, warehouses, eventManagers, storeManagers, types }: {
+  event?: EventDetail; items?: Opt[]; categories: CategoryOpt[]; warehouses: Opt[]; eventManagers: Opt[]; storeManagers: Opt[]; types: Opt[];
 }) {
   const router = useRouter();
   const [f, setF] = useState({
-    name: event?.name ?? '', typeId: event?.typeId ?? '', description: event?.description ?? '',
+    name: event?.name ?? '', typeId: event?.typeId ?? '',
     venueName: event?.venueName ?? '', venueAddress: event?.venueAddress ?? '',
     lat: event?.latitude == null ? '' : String(event.latitude), lng: event?.longitude == null ? '' : String(event.longitude),
-    startsAt: toLocal(event?.startsAt ?? null), endsAt: toLocal(event?.endsAt ?? null), leaveWarehouseAt: toLocal(event?.leaveWarehouseAt ?? null),
-    expectedReturnDate: event?.expectedReturnDate ?? '', siteContactName: event?.siteContactName ?? '', siteContactPhone: event?.siteContactPhone ?? '', notes: event?.notes ?? ''
+    startsAt: toLocal(event?.startsAt ?? null), leaveWarehouseAt: toLocal(event?.leaveWarehouseAt ?? null),
+    expectedReturnDate: event?.expectedReturnDate ?? '', notes: event?.notes ?? ''
   });
   const [ems, setEms] = useState<string[]>(event?.eventManagers.map((m) => m.id) ?? []);
   const [sms, setSms] = useState<string[]>(event?.storeManagers.map((m) => m.id) ?? []);
   const [lines, setLines] = useState<Line[]>(() => event?.lines.map((l) => ({
-    itemId: l.itemId, qty: l.plannedQty.replace(/\.?0+$/, ''),
+    itemId: l.itemId, label: `${l.itemCode} · ${l.itemName}`, qty: l.plannedQty.replace(/\.?0+$/, ''),
     sources: l.sources.map((s) => ({ kind: s.type, id: (s.type === 'warehouse' ? s.warehouseId : s.eventId) ?? '', qty: s.qty.replace(/\.?0+$/, '') }))
   })) ?? []);
   const [avail, setAvail] = useState<AvailabilityResult['lines']>([]);
@@ -37,6 +41,12 @@ export default function EventForm({ event, items, warehouses, eventManagers, sto
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const setLeave = (e: { target: { value: string } }) => {
+    const leave = e.target.value;
+    // Follow the leave date while the start date is empty or still the previous default.
+    const follow = !f.startsAt || f.startsAt === dayAfter(f.leaveWarehouseAt);
+    setF({ ...f, leaveWarehouseAt: leave, startsAt: follow ? dayAfter(leave) : f.startsAt });
+  };
 
   const leaveIso = toIso(f.leaveWarehouseAt);
   // Live availability for each warehouse source (US2-1, SC-002).
@@ -69,10 +79,10 @@ export default function EventForm({ event, items, warehouses, eventManagers, sto
 
   function payload() {
     return {
-      name: f.name, typeId: f.typeId || null, description: f.description, venueName: f.venueName, venueAddress: f.venueAddress,
+      name: f.name, typeId: f.typeId || null, venueName: f.venueName, venueAddress: f.venueAddress,
       latitude: f.lat === '' ? null : Number(f.lat), longitude: f.lng === '' ? null : Number(f.lng),
-      startsAt: toIso(f.startsAt), endsAt: toIso(f.endsAt), leaveWarehouseAt: leaveIso, expectedReturnDate: f.expectedReturnDate || null,
-      siteContactName: f.siteContactName, siteContactPhone: f.siteContactPhone || null, notes: f.notes,
+      // No end date on the form: the server ends the event on its expected return date.
+      startsAt: toIso(f.startsAt), leaveWarehouseAt: leaveIso, expectedReturnDate: f.expectedReturnDate || null, notes: f.notes,
       eventManagerIds: ems, storeManagerIds: sms,
       lines: lines.filter((l) => l.itemId && Number(l.qty) > 0).map((l) => {
         const srcs = l.sources.length === 1 ? [{ ...l.sources[0]!, qty: l.qty }] : l.sources;
@@ -105,62 +115,43 @@ export default function EventForm({ event, items, warehouses, eventManagers, sto
     }
   }
 
-  const people = (label: string, opts: Opt[], chosen: string[], setChosen: (v: string[]) => void) => (
-    <fieldset>
-      <legend>{label}</legend>
-      {opts.map((o) => (
-        <label key={o.id} style={{ fontWeight: 400, display: 'flex', gap: 8, alignItems: 'center' }}>
-          <input type="checkbox" checked={chosen.includes(o.id)} style={{ width: 20, minHeight: 20 }}
-            onChange={() => setChosen(chosen.includes(o.id) ? chosen.filter((x) => x !== o.id) : [...chosen, o.id])} />
-          {o.label}
-        </label>
-      ))}
-    </fieldset>
-  );
-
   return (
     <form method="post" className="card" aria-label={event ? t('ev.edit') : t('ev.new')} onSubmit={(e) => { e.preventDefault(); void save(false); }}>
       <h2>{event ? `${t('ev.edit')} · ${event.number}` : t('ev.new')}</h2>
-      <label htmlFor="f-name">{t('ev.name')}</label>
-      <input id="f-name" value={f.name} onChange={set('name')} />
-      <label htmlFor="f-type">{t('ev.type')}</label>
-      <select id="f-type" value={f.typeId} onChange={set('typeId')}>
-        <option value="">{t('ev.any')}</option>
-        {types.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-      </select>
-      <label htmlFor="f-venue">{t('ev.venueName')}</label>
-      <input id="f-venue" value={f.venueName} onChange={set('venueName')} />
-      <label htmlFor="f-address">{t('ev.venueAddress')}</label>
-      <input id="f-address" value={f.venueAddress} onChange={set('venueAddress')} />
-      <MapPinPicker lat={f.lat} lng={f.lng} onChange={(lat, lng) => setF({ ...f, lat, lng })} />
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8 }}>
-        <div><label htmlFor="f-leave">{t('ev.leaveAt')}</label><input id="f-leave" type="datetime-local" value={f.leaveWarehouseAt} onChange={set('leaveWarehouseAt')} /></div>
-        <div><label htmlFor="f-starts">{t('ev.starts')}</label><input id="f-starts" type="datetime-local" value={f.startsAt} onChange={set('startsAt')} /></div>
-        <div><label htmlFor="f-ends">{t('ev.ends')}</label><input id="f-ends" type="datetime-local" value={f.endsAt} onChange={set('endsAt')} /></div>
+      <div className="form-grid">
+        <div><label htmlFor="f-name">{t('ev.name')}</label><input id="f-name" value={f.name} onChange={set('name')} /></div>
+        <div>
+          <label htmlFor="f-type">{t('ev.type')}</label>
+          <select id="f-type" value={f.typeId} onChange={set('typeId')}>
+            <option value="">{t('ev.any')}</option>
+            {types.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          </select>
+        </div>
+        <div><label htmlFor="f-leave">{t('ev.leaveAt')}</label><input id="f-leave" type="datetime-local" value={f.leaveWarehouseAt} onChange={setLeave} /></div>
+        <div>
+          <label htmlFor="f-starts">{t('ev.starts')}</label>
+          <input id="f-starts" type="datetime-local" value={f.startsAt} onChange={set('startsAt')} aria-describedby="f-starts-hint" />
+          <p id="f-starts-hint" className="hint">{t('ev.startsHint')}</p>
+        </div>
         <div><label htmlFor="f-return">{t('ev.returnDate')}</label><input id="f-return" type="date" value={f.expectedReturnDate} onChange={set('expectedReturnDate')} /></div>
+        <div><label htmlFor="f-venue">{t('ev.venueName')}</label><input id="f-venue" value={f.venueName} onChange={set('venueName')} /></div>
+        <div className="span-2"><label htmlFor="f-address">{t('ev.venueAddress')}</label><input id="f-address" value={f.venueAddress} onChange={set('venueAddress')} /></div>
+        <div><MultiSelect id="f-ems" label={t('ev.eventManagers')} options={eventManagers} value={ems} onChange={setEms} /></div>
+        <div><MultiSelect id="f-sms" label={t('ev.storeManagers')} options={storeManagers} value={sms} onChange={setSms} /></div>
       </div>
-      <label htmlFor="f-contact">{t('ev.siteContact')}</label>
-      <input id="f-contact" value={f.siteContactName} onChange={set('siteContactName')} />
-      <label htmlFor="f-phone">{t('ev.sitePhone')}</label>
-      <input id="f-phone" value={f.siteContactPhone} onChange={set('siteContactPhone')} />
-      <label htmlFor="f-desc">{t('ev.description')}</label>
-      <textarea id="f-desc" value={f.description} onChange={set('description')} />
+      <MapPinPicker lat={f.lat} lng={f.lng} onChange={(lat, lng) => setF({ ...f, lat, lng })} />
       <label htmlFor="f-notes">{t('ev.notes')}</label>
       <textarea id="f-notes" value={f.notes} onChange={set('notes')} />
-      {people(t('ev.eventManagers'), eventManagers, ems, setEms)}
-      {people(t('ev.storeManagers'), storeManagers, sms, setSms)}
       {event?.suggestedStoreManagers.length ? <p className="muted">{t('ev.suggested', { names: event.suggestedStoreManagers.map((s) => `${s.fullName} (${s.warehouseCode})`).join(', ') })}</p> : null}
 
       <h3>{t('ev.items')}</h3>
       {lines.map((l, i) => (
-        <div key={i} className="card" style={{ padding: 8 }}>
+        <div key={i} className="line-card">
           <div style={{ display: 'flex', gap: 8, alignItems: 'end', flexWrap: 'wrap' }}>
-            <div style={{ flex: 3, minWidth: 200 }}>
-              <label htmlFor={`l-item-${i}`}>{t('ev.item')}</label>
-              <select id={`l-item-${i}`} value={l.itemId} onChange={(e) => updLine(i, { itemId: e.target.value })}>
-                <option value="" />
-                {items.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-              </select>
+            <div style={{ flex: 3, minWidth: 240 }}>
+              <ItemPicker id={`l-item-${i}`} label={t('ev.item')} categories={categories}
+                value={l.itemId ? { id: l.itemId, label: l.label } : null}
+                onChange={(x) => updLine(i, { itemId: x?.id ?? '', label: x?.label ?? '' })} />
             </div>
             <div style={{ flex: 1, minWidth: 90 }}>
               <label htmlFor={`l-qty-${i}`}>{t('ev.qty')}</label>
@@ -202,7 +193,7 @@ export default function EventForm({ event, items, warehouses, eventManagers, sto
           <button type="button" className="secondary" onClick={() => updLine(i, { sources: [...l.sources, { kind: 'warehouse', id: '', qty: '' }] })}>{t('ev.split')}</button>
         </div>
       ))}
-      <button type="button" className="secondary" onClick={() => setLines((ls) => [...ls, { itemId: '', qty: '', sources: [{ kind: 'warehouse', id: warehouses[0]?.id ?? '', qty: '' }] }])}>{t('ev.addLine')}</button>
+      <button type="button" className="secondary" onClick={() => setLines((ls) => [...ls, { itemId: '', label: '', qty: '', sources: [{ kind: 'warehouse', id: warehouses[0]?.id ?? '', qty: '' }] }])}>{t('ev.addLine')}</button>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
         {!event || event.status === 'draft' ? <button type="submit" className="secondary" disabled={busy}>{t('ev.saveDraft')}</button> : null}

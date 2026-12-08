@@ -1,6 +1,7 @@
 /** Simple line icons for the main menu (24×24, currentColor). */
 const PATHS: Record<string, string> = {
-  home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  home: 'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z',
+  'inventory-dashboard': 'M21 12A9 9 0 1 1 12 3v9zM15 3.5A9 9 0 0 1 20.5 9H15z',
   users: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM22 19v-1a4 4 0 0 0-3-3.9M16 4.1a3 3 0 0 1 0 5.8',
   inventory: 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8',
   warehouses: 'M3 21V9l9-5 9 5v12M7 21v-8h10v8M7 17h10',

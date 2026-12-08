@@ -13,7 +13,7 @@ test('event lifecycle: four checklists, then close (006 quickstart 1, 4, 6–8)'
   await page.getByLabel('Username, email or phone').fill('owner');
   await page.getByLabel('Password').fill('e2e-password-123');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome, Owner' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Events dashboard', level: 1 })).toBeVisible();
 
   const em = await apiPost(page, '/api/v1/users', { fullName: 'Meera EM', phone: '9811122233', username: 'meera.em', temporaryPassword: 'marigold-tent-42', roles: ['event_manager'] });
   const items = await (await page.request.get('/api/v1/catalogue/items?q=Chiavari')).json();

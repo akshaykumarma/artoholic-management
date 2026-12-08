@@ -1,12 +1,12 @@
 import { Suspense } from 'react';
 import SignInForm from './SignInForm';
-import BrandMark from '@/components/BrandMark';
+import BrandLogo from '@/components/BrandLogo';
 
 export default function SignInPage() {
   return (
     <main className="auth">
       <div>
-      <BrandMark />
+      <BrandLogo size="large" />
       <Suspense>
         <SignInForm />
       </Suspense>

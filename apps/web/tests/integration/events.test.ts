@@ -81,7 +81,22 @@ describe('create and schedule (005 US1)', () => {
     expect(s.status).toBe(400);
     const err = (await s.json()).error;
     expect(err.code).toBe('EVENT_INCOMPLETE');
-    expect(err.details.missing).toEqual(expect.arrayContaining(['venueName', 'startsAt', 'endsAt', 'leaveWarehouseAt', 'expectedReturnDate', 'eventManagerIds', 'lines']));
+    expect(err.details.missing).toEqual(expect.arrayContaining(['venueName', 'startsAt', 'leaveWarehouseAt', 'expectedReturnDate', 'eventManagerIds', 'lines']));
+    expect(err.details.missing).not.toContain('endsAt');
+  });
+
+  it('without an end date, the event ends on its expected return date (never before it starts)', async () => {
+    const { admin, em, chair, wh } = await setup();
+    const { endsAt: _ignored, ...noEnd } = body({ em: em.user.id, itemId: chair.id, qty: '5', warehouseId: wh.id, start: 2 });
+    const { res, json } = await create(admin.as, noEnd);
+    expect(res.status).toBe(201);
+    expect(json.status).toBe('scheduled');
+    expect(json.endsAt).toBe(new Date(`${noEnd.expectedReturnDate}T00:00:00+05:30`).toISOString());
+    // Same-day return: the end can't be before the start.
+    const sameDay = { ...noEnd, name: 'Same day', expectedReturnDate: istDate(new Date(noEnd.startsAt)) };
+    const r2 = await create(admin.as, sameDay);
+    expect(r2.res.status).toBe(201);
+    expect(r2.json.endsAt).toBe(noEnd.startsAt);
   });
 
   it('checks the date rules', async () => {
