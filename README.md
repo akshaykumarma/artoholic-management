@@ -30,8 +30,8 @@ cp .env.example .env
 ```
 
 In `.env`, set `DEV_TOOLS=true` so you can read password-reset codes at `/dev/outbox` while testing, and
-`STORAGE_DRIVER=memory` so uploaded photos and files are kept in memory (they are lost when the server stops;
-MinIO's images are no longer published on Docker Hub).
+`STORAGE_DRIVER=local` so photos (damage, items, logo) and report files are saved in `apps/web/.data/uploads`
+on your computer. MinIO's images are no longer published on Docker Hub, so the S3 setting needs a real bucket.
 
 ```bash
 docker compose up -d db mailpit

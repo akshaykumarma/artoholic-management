@@ -1,5 +1,6 @@
 import { DeleteObjectCommand, HeadObjectCommand, PutObjectCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { diskStorage } from './local';
 
 /** Object storage for photos and files. Tests use the in-memory implementation. */
 export interface Storage {
@@ -66,6 +67,9 @@ export const memoryStorage: Storage & { put(key: string, bytes: number, contentT
 };
 
 export function getStorage(): Storage {
-  // STORAGE_DRIVER=memory: in-process storage for e2e runs without S3 (files vanish on restart; never in production).
-  return process.env.NODE_ENV === 'test' || process.env.STORAGE_DRIVER === 'memory' ? memoryStorage : s3Storage;
+  // STORAGE_DRIVER=memory: in-process storage for automated tests (files vanish on restart; browsers can't upload to it).
+  if (process.env.NODE_ENV === 'test' || process.env.STORAGE_DRIVER === 'memory') return memoryStorage;
+  // STORAGE_DRIVER=local: a folder on this computer, uploaded through /api/v1/storage (running on one computer).
+  if (process.env.STORAGE_DRIVER === 'local') return diskStorage;
+  return s3Storage;
 }

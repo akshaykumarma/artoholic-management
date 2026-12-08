@@ -48,7 +48,9 @@ describe('count schedules (007 US1)', () => {
     const past = countScheduleSchema.parse(await (await createSchedule(makeReq('POST', '/x', { ...admin.as, body: { name: 'Old', frequency: 'monthly', startDate: '2025-01-31', scope: {}, assigneeIds: [sm.user.id] } }))).json());
     expect(past.nextDueDate).toBe(nextDueOnOrAfter('2025-01-31', 'monthly', today));
     await patchSchedule(makeReq('PATCH', '/x', { ...admin.as, body: { status: 'paused' } }), { params: { id: past.id } });
-    expect(await createDueSessions(ist(plusDays(today, 70), 8))).toBe(0);
+    // Check the paused schedule only: the other schedule (starting 2027-01-31) may fall due in this window depending on today's date.
+    await createDueSessions(ist(plusDays(today, 70), 8));
+    expect((await getPool().query('SELECT count(*)::int AS n FROM count_sessions WHERE schedule_id = $1', [past.id])).rows[0].n).toBe(0);
     await getPool().query("UPDATE count_schedules SET next_due_date = '2025-03-31' WHERE id = $1", [past.id]);
     const resumed = await (await patchSchedule(makeReq('PATCH', '/x', { ...admin.as, body: { status: 'active' } }), { params: { id: past.id } })).json();
     expect(resumed.nextDueDate).toBe(nextDueOnOrAfter('2025-01-31', 'monthly', today));

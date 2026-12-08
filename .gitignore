@@ -32,3 +32,6 @@ Thumbs.db
 .idea/
 *.swp
 *.tmp
+
+# Local file storage (STORAGE_DRIVER=local)
+.data/
