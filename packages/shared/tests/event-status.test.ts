@@ -31,3 +31,13 @@ describe('event windows (005 research R1)', () => {
     expect(istInstant('2026-12-01', 9).toISOString()).toBe('2026-12-01T03:30:00.000Z');
   });
 });
+
+import { BOARD_COLUMNS, boardColumn, statusesInColumn } from '../src/events/status';
+describe('events dashboard columns', () => {
+  it('puts every status except cancelled in exactly one column, in lifecycle order', () => {
+    expect(BOARD_COLUMNS.flatMap(statusesInColumn)).toEqual(['draft', 'scheduled', 'dispatching', 'in_transit', 'at_site', 'returning', 'reconciling', 'closed']);
+    expect(boardColumn('cancelled')).toBeNull();
+    expect(boardColumn('at_site')).toBe('in_progress');
+    expect(boardColumn('reconciling')).toBe('at_store');
+  });
+});

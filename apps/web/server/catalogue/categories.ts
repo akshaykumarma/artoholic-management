@@ -13,6 +13,14 @@ export async function listCategories(): Promise<Category[]> {
   return rows.map(map);
 }
 
+/** Active categories as "Parent › Child" choices for search filters. */
+export async function categoryOptions(): Promise<{ id: string; label: string }[]> {
+  const active = (await listCategories()).filter((c) => c.status === 'active');
+  const name = new Map(active.map((c) => [c.id, c.name]));
+  return active.map((c) => ({ id: c.id, label: c.parentId ? `${name.get(c.parentId) ?? ''} › ${c.name}` : c.name }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
 /** Two levels only: category → sub-category (003 FR-001). */
 export async function createCategory(auth: Authenticated, input: { name: string; parentId?: string | null }, ctx: RequestContext): Promise<Category> {
   return withTransaction(async (tx) => {

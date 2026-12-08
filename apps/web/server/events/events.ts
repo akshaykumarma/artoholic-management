@@ -144,7 +144,6 @@ function missingToSchedule(d: EventDetail): string[] {
   if (!d.name.trim()) m.push('name');
   if (!d.venueName.trim()) m.push('venueName');
   if (!d.startsAt) m.push('startsAt');
-  if (!d.endsAt) m.push('endsAt');
   if (!d.leaveWarehouseAt) m.push('leaveWarehouseAt');
   if (!d.expectedReturnDate) m.push('expectedReturnDate');
   if (!d.eventManagers.length) m.push('eventManagerIds');
@@ -228,10 +227,22 @@ async function writeFields(tx: Tx, id: string, input: EventInput, auth: Authenti
     if (v !== undefined) cols.push([col, v]);
   }
   if (phone !== undefined) cols.push(['site_contact_phone_e164', phone]);
+  // The form no longer asks for an end date (owner, 2026-12-08): the event is treated as ending on its expected
+  // return date (never before it starts), which handover checks use. An explicit endsAt from the API still wins.
+  const deriveEnd = input.endsAt === undefined && (input.expectedReturnDate !== undefined || input.startsAt !== undefined);
+  if (deriveEnd) cols.push(['ends_at', null]);
   cols.push(['updated_by', auth.user.id], ['updated_at', now()]);
   const sets = cols.map(([c], i) => `${c} = $${i + 2}`).join(', ');
   try {
     await tx.query(`UPDATE events SET ${sets} WHERE id = $1`, [id, ...cols.map(([, v]) => v)]);
+    if (deriveEnd) {
+      await tx.query(
+        `UPDATE events SET ends_at = CASE WHEN expected_return_date IS NULL THEN NULL
+           ELSE GREATEST(COALESCE(starts_at, '-infinity'::timestamptz), (expected_return_date::timestamp AT TIME ZONE 'Asia/Kolkata')) END
+         WHERE id = $1`,
+        [id]
+      );
+    }
   } catch (err) {
     if ((err as { code?: string }).code === '23514') throw new ApiError('VALIDATION_FAILED', { fields: { leaveWarehouseAt: 'Check the event dates' } });
     throw err;

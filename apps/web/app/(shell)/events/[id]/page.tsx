@@ -45,7 +45,6 @@ export default async function EventPage({ params }: { params: { id: string } }) 
         <p>{`${t('ev.storeManagers')}: ${e.storeManagers.map((m) => m.fullName).join(', ')}`}</p>
         {e.suggestedStoreManagers.length ? <p className="muted">{t('ev.suggested', { names: e.suggestedStoreManagers.map((s) => `${s.fullName} (${s.warehouseCode})`).join(', ') })}</p> : null}
         {without.length && e.status !== 'cancelled' ? <p className="error">{t('ev.noStoreManager', { items: without.join(', ') })}</p> : null}
-        {e.siteContactName ? <p>{`${t('ev.siteContact')}: ${e.siteContactName} ${e.siteContactPhone ?? ''}`}</p> : null}
         {e.notes ? <p>{e.notes}</p> : null}
         {e.clashWarnings.map((c, i) => (
           <p key={i} className="error">{t('ev.clashedBy', { event: c.eventNumber, item: c.itemName, short: formatQuantity(c.shortfallQty, null) })}</p>

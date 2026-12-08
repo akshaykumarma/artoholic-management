@@ -5,7 +5,7 @@ test('console: audit search and export, company profile, master lists (010 US1, 
   await page.getByLabel('Username, email or phone').fill('owner');
   await page.getByLabel('Password').fill('e2e-password-123');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome, Owner' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Events dashboard', level: 1 })).toBeVisible();
 
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Admin console' }).click();
   await page.getByRole('link', { name: 'Audit log' }).click();

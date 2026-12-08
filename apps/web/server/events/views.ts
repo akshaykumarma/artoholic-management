@@ -120,3 +120,54 @@ export async function listEventTypes(includeArchived = false) {
   );
   return rows;
 }
+
+export type BoardEvent = EventRow & { eventManagers: string[]; lineCount: number };
+
+/**
+ * Events dashboard (owner, 2026-12-08): every event the person can see, newest work first. Closed and cancelled
+ * events are limited to the most recent 200 so the board stays fast.
+ */
+export async function boardEvents(auth: Authenticated): Promise<BoardEvent[]> {
+  const { rows } = await getPool().query<Row & { managers: string[] | null; line_count: number }>(
+    `SELECT * FROM (
+       SELECT e.id, e.number, e.name, t.name AS type_name, e.status, e.venue_name, e.starts_at, e.ends_at, e.leave_warehouse_at,
+              e.expected_return_date::text AS ret, e.updated_at,
+              EXISTS (SELECT 1 FROM overbooking_warnings o WHERE o.event_id = e.id AND o.resolved_at IS NULL) AS overbooked,
+              (SELECT array_agg(u.full_name ORDER BY u.full_name) FROM event_assignments a JOIN users u ON u.id = a.user_id
+                WHERE a.event_id = e.id AND a.role_on_event = 'event_manager' AND a.removed_at IS NULL) AS managers,
+              (SELECT count(*)::int FROM event_lines l WHERE l.event_id = e.id) AS line_count,
+              row_number() OVER (PARTITION BY e.status IN ('closed', 'cancelled') ORDER BY e.updated_at DESC) AS recent
+         FROM events e LEFT JOIN event_types t ON t.id = e.type_id
+        WHERE ($1::boolean OR ${VISIBLE('e.id', '$2')})
+     ) x
+     WHERE x.status NOT IN ('closed', 'cancelled') OR x.recent <= 200
+     ORDER BY COALESCE(x.leave_warehouse_at, x.starts_at) NULLS LAST, x.number`,
+    [isAdmin(auth), auth.user.id]
+  );
+  return rows.map((r) => ({ ...map(r), eventManagers: r.managers ?? [], lineCount: r.line_count }));
+}
+
+export type ItemEvent = EventRow & { plannedQty: string };
+
+/**
+ * Where an item is used (owner, 2026-12-08): events still planned or running, and closed events it was used in
+ * (latest 50). Drafts are included in current; cancelled events are left out. Managers see only their events.
+ */
+export async function itemEvents(auth: Authenticated, itemId: string): Promise<{ current: ItemEvent[]; previous: ItemEvent[] }> {
+  const { rows } = await getPool().query<Row & { planned: string }>(
+    `SELECT e.id, e.number, e.name, t.name AS type_name, e.status, e.venue_name, e.starts_at, e.ends_at, e.leave_warehouse_at,
+            e.expected_return_date::text AS ret,
+            EXISTS (SELECT 1 FROM overbooking_warnings o WHERE o.event_id = e.id AND o.resolved_at IS NULL) AS overbooked,
+            l.planned::text AS planned
+       FROM events e LEFT JOIN event_types t ON t.id = e.type_id
+       JOIN (SELECT event_id, sum(planned_qty) AS planned FROM event_lines WHERE item_id = $3 GROUP BY event_id) l ON l.event_id = e.id
+      WHERE e.status <> 'cancelled' AND ($1::boolean OR ${VISIBLE('e.id', '$2')})
+      ORDER BY COALESCE(e.leave_warehouse_at, e.starts_at) DESC NULLS LAST, e.number DESC`,
+    [isAdmin(auth), auth.user.id, itemId]
+  );
+  const all = rows.map((r) => ({ ...map(r), plannedQty: r.planned }));
+  return {
+    current: all.filter((e) => e.status !== 'closed').reverse(),
+    previous: all.filter((e) => e.status === 'closed').slice(0, 50)
+  };
+}

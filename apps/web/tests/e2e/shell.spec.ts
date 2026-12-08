@@ -17,9 +17,15 @@ test('Super Admin signs in and sees the role menu (US1-1)', async ({ page }) => 
   await page.goto('/');
   await expect(page).toHaveURL(/\/sign-in\?returnTo=%2F/);
   await signIn(page, 'owner');
-  await expect(page.getByRole('heading', { name: 'Welcome, Owner' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Events dashboard', level: 1 })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Main' });
-  await expect(nav.getByRole('link')).toHaveText(['Home', 'Users & roles', 'Inventory', 'Warehouses & locations', 'Events', 'Event checklists', 'Physical counts', 'Notifications', 'Reports', 'Admin console', 'Platform status', 'Display conventions']);
+  // The logo takes you back to the Events dashboard from anywhere.
+  await nav.getByRole('link', { name: 'Platform status' }).click();
+  await expect(page.getByRole('heading', { name: 'Platform status' })).toBeVisible();
+  await page.getByRole('link', { name: 'Artoholic · Events dashboard' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('heading', { name: 'Events dashboard', level: 1 })).toBeVisible();
+  await expect(nav.getByRole('link')).toHaveText(['Events dashboard', 'Inventory dashboard', 'Users & roles', 'Inventory', 'Warehouses & locations', 'Events', 'Event checklists', 'Physical counts', 'Notifications', 'Reports', 'Admin console', 'Platform status', 'Display conventions']);
 });
 
 test('"Show password" reveals and hides the typed password', async ({ page }) => {
@@ -51,7 +57,7 @@ test('wrong password shows one generic message (US1-6)', async ({ page }) => {
 
 test('a user without access sees the access message, not the page (US1-4)', async ({ page }) => {
   await signInAndWait(page, 'priya');
-  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveText(['Home', 'Inventory', 'Warehouses & locations', 'Events', 'Event checklists', 'Physical counts', 'Notifications', 'Reports']);
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveText(['Events dashboard', 'Inventory', 'Warehouses & locations', 'Events', 'Event checklists', 'Physical counts', 'Notifications', 'Reports']);
   await page.goto('/admin/status');
   await expect(page.getByRole('heading', { name: "You don't have access to this page" })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Platform status' })).toHaveCount(0);

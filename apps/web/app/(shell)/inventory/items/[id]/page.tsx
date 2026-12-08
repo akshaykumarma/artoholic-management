@@ -1,5 +1,7 @@
 import Link from 'next/link';
-import { formatDateTimeIST, formatMoney, formatQuantity, t, type Condition } from '@artoholic/shared';
+import { formatDateTimeIST, formatMoney, formatPlainDate, formatQuantity, t, type Condition } from '@artoholic/shared';
+import StatusPill from '@/components/StatusPill';
+import { itemEvents, type ItemEvent } from '@/server/events/views';
 import { requirePageAuth, can } from '@/lib/server-auth';
 import Forbidden from '@/components/Forbidden';
 import ItemForm from '@/components/ItemForm';
@@ -19,6 +21,30 @@ export default async function ItemPage({ params }: { params: { id: string } }) {
   if (!v) return <section className="card"><p>{t('error.NOT_FOUND')}</p></section>;
   const u = v.item.unitCode;
   const warehouses = can(auth, 'stock.move') ? await listWarehouses(auth) : [];
+  const used = can(auth, 'events.view') ? await itemEvents(auth, v.item.id) : null;
+  const dates = (e: ItemEvent) => [e.leaveWarehouseAt ?? e.startsAt, e.expectedReturnDate]
+    .map((d, i) => (d ? (i === 0 ? formatDateTimeIST(d).replace(/ IST$/, '') : formatPlainDate(d)) : '—')).join(' → ');
+  const eventTable = (title: string, empty: string, list: ItemEvent[], testId: string) => (
+    <section className="card table-card" data-testid={testId}>
+      <h3>{title}</h3>
+      {list.length === 0 ? <p className="muted">{empty}</p> : (
+        <table className="responsive">
+          <thead><tr><th>{t('inv.ev.event')}</th><th>{t('inv.ev.dates')}</th><th>{t('inv.ev.venue')}</th><th>{t('inv.ev.qty')}</th><th>{t('inv.ev.status')}</th></tr></thead>
+          <tbody>
+            {list.map((e) => (
+              <tr key={e.id}>
+                <td data-label={t('inv.ev.event')}><Link href={`/events/${e.id}`}>{`${e.number} · ${e.name || '—'}`}</Link></td>
+                <td data-label={t('inv.ev.dates')}>{dates(e)}</td>
+                <td data-label={t('inv.ev.venue')}>{e.venueName || '—'}</td>
+                <td data-label={t('inv.ev.qty')}>{formatQuantity(e.plannedQty, u)}</td>
+                <td data-label={t('inv.ev.status')}><StatusPill status={e.status} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
   return (
     <>
       <section className="card">
@@ -36,6 +62,8 @@ export default async function ItemPage({ params }: { params: { id: string } }) {
         </table>
         <p>{`${t('inv.lastUsed')}: `}{v.lastUsedIn ? formatDateTimeIST(v.lastUsedIn.at) : t('inv.never')}</p>
       </section>
+      {used ? eventTable(t('inv.eventsUsing'), t('inv.eventsUsingNone'), used.current, 'item-events-current') : null}
+      {used ? eventTable(t('inv.previousEvents'), t('inv.previousNone'), used.previous, 'item-events-previous') : null}
       <section className="card">
         <h3>{t('inv.byLocation')}</h3>
         <table>

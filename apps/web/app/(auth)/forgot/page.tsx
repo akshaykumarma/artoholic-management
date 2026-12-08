@@ -1,11 +1,11 @@
-import BrandMark from '@/components/BrandMark';
+import BrandLogo from '@/components/BrandLogo';
 import ForgotForm from './ForgotForm';
 
 export default function ForgotPage() {
   return (
     <main className="auth">
       <div>
-        <BrandMark />
+        <BrandLogo size="large" />
         <ForgotForm />
       </div>
     </main>

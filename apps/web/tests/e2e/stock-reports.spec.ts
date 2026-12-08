@@ -5,7 +5,9 @@ test('admin dashboard, run a report, download Excel (009 quickstart 1)', async (
   await page.getByLabel('Username, email or phone').fill('owner');
   await page.getByLabel('Password').fill('e2e-password-123');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome, Owner' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Events dashboard', level: 1 })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Inventory dashboard' }).click();
+  await expect(page.getByRole('heading', { name: 'Inventory dashboard', level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Today at a glance' })).toBeVisible();
 
   await page.goto('/reports/R1', { waitUntil: 'networkidle' });
