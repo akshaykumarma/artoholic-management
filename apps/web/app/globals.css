@@ -60,7 +60,7 @@ h4 { font-size: 15px; margin: 16px 0 8px; color: var(--muted); text-transform: u
 .topbar .brand { margin: 0; }
 .brand-link { display: flex; align-items: center; text-decoration: none; min-height: 44px; }
 .brand-logo--bar { height: 44px; width: auto; display: block; }
-.brand-logo--large { width: 260px; max-width: 80%; height: auto; display: block; margin: 0 auto 16px; }
+.brand-logo--large { width: 300px; max-width: 80%; height: auto; display: block; margin: 0 auto 16px; }
 .topbar__user { margin-left: auto; display: flex; align-items: center; gap: 10px; font-weight: 600; color: var(--muted); }
 .menu-button { display: none; margin: 0; width: 44px; padding: 0; background: transparent; color: var(--brand-dark); box-shadow: none; }
 .menu-button:hover { background: var(--saffron-soft); filter: none; box-shadow: none; }
