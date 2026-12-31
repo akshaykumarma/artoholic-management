@@ -11,7 +11,8 @@
     "test:e2e": "playwright test",
     "db:migrate": "tsx db/migrate.ts",
     "seed:super-admin": "tsx scripts/seed-super-admin.ts",
-    "seed:demo": "tsx scripts/seed-demo.ts"
+    "seed:demo": "tsx scripts/seed-demo.ts",
+    "reset:super-admin": "tsx scripts/reset-super-admin.ts"
   },
   "dependencies": {
     "@artoholic/shared": "*",

@@ -14,7 +14,8 @@
     "test:e2e": "npm run test:e2e -w @artoholic/web",
     "db:migrate": "npm run db:migrate -w @artoholic/web",
     "seed:super-admin": "npm run seed:super-admin -w @artoholic/web",
-    "seed:demo": "npm run seed:demo -w @artoholic/web"
+    "seed:demo": "npm run seed:demo -w @artoholic/web",
+    "reset:super-admin": "npm run reset:super-admin -w @artoholic/web"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^8.12.2",
