@@ -56,6 +56,14 @@ npm run dev:web
 Open http://localhost:3000. The demo seed creates `asha` (Admin), `meera` (Event Manager) and `ravi` (Store Manager)
 with password `artoholic-demo-2026`, two warehouses, stock and a scheduled event. What to try: [`docs/TESTING.md`](docs/TESTING.md).
 
+Forgot the Super Admin's password? Run this on the server with a new password (at least 8 characters). It signs
+the Super Admin out everywhere and records the reset in the audit log. Leave out `SUPER_ADMIN_PASSWORD` to only
+print the Super Admin's username.
+
+```bash
+SUPER_ADMIN_PASSWORD='choose-a-new-one' npm run reset:super-admin
+```
+
 Phones: set `EXPO_PUBLIC_API_URL` in `.env` to your computer's LAN address (for example `http://192.168.1.20:3000`),
 then run the line below and scan the QR code with Expo Go:
 
